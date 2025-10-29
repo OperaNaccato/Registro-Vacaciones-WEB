@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema de Registro de Vacaciones (Web)</title>
+    <!-- Carga de Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configuración de color para Tailwind -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary': '#3b82f6', // blue-500
+                        'secondary': '#6b7280', // gray-500
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Estilo para asegurar que el input de fecha sea compatible con navegadores */
+        input[type="date"]::-webkit-calendar-picker-indicator {
+            cursor: pointer;
+            filter: invert(0.5); /* Oscurece el icono en modo claro */
+        }
+        @media (prefers-color-scheme: dark) {
+            input[type="date"]::-webkit-calendar-picker-indicator {
+                filter: invert(1); /* Blanquea el icono en modo oscuro */
+            }
+        }
+    </style>
+</head>
+
+<body class="bg-gray-100 dark:bg-gray-900 text-gray-900 dark:text-gray-100 font-sans min-h-screen flex flex-col items-center p-4">
+
+    <!-- Contenedor Principal de la Aplicación -->
+    <div id="app" class="w-full max-w-lg bg-white dark:bg-gray-800 shadow-2xl rounded-xl p-8 space-y-6">
+        <h1 class="text-3xl font-extrabold text-center text-primary">Registro de Solicitud de Vacaciones</h1>
+        <p class="text-center text-gray-500 dark:text-gray-400 text-sm">Cálculo basado en LCT argentina. Los registros se guardan en Google Sheets.</p>
+
+        <!-- Formulario -->
+        <form id="vacationForm" class="space-y-4">
+            <input type="text" id="nombre" placeholder="Nombre y Apellido" required
+                   class="w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-primary transition duration-150">
+            
+            <input type="text" id="dni" placeholder="DNI" required pattern="\d*" title="El DNI debe contener solo dígitos" 
+                   oninput="updateInfo()"
+                   class="w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-primary transition duration-150">
+
+            <label class="block text-sm font-medium pt-2">Fecha de Ingreso (DD-MM-AAAA)</label>
+            <input type="date" id="fechaIngreso" required onchange="updateInfo()"
+                   class="w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-primary transition duration-150">
+
+            <!-- Etiqueta de Información Dinámica -->
+            <div id="infoLabel" class="text-sm font-semibold p-3 rounded-lg bg-gray-100 dark:bg-gray-700 text-secondary dark:text-gray-300 whitespace-pre-line">
+                Antigüedad y Días Disponibles: N/A
+            </div>
+            
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label class="block text-sm font-medium">Inicio Vacaciones</label>
+                    <input type="date" id="inicioVacaciones" required onchange="updateInfo()"
+                           class="w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-primary transition duration-150">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Fin Vacaciones</label>
+                    <input type="date" id="finVacaciones" required onchange="updateInfo()"
+                           class="w-full p-3 border border-gray-300 dark:border-gray-600 rounded-lg bg-gray-50 dark:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-primary transition duration-150">
+                </div>
+            </div>
+
+            <!-- Etiqueta de Resultado -->
+            <div id="resultadoLabel" class="p-3 rounded-lg font-bold text-center transition duration-300 min-h-[40px] text-sm"></div>
+
+            <button type="submit" id="registerButton"
+                    class="w-full py-3 bg-primary text-white font-bold rounded-lg hover:bg-blue-600 transition duration-300 shadow-md shadow-primary/50">
+                Registrar Solicitud
+            </button>
+            
+            <button type="button" onclick="showRecords()"
+                    class="w-full py-3 bg-secondary text-white font-bold rounded-lg hover:bg-gray-600 transition duration-300 shadow-md shadow-secondary/50">
+                Ver Registros Guardados
+            </button>
+        </form>
+    </div>
+
+    <!-- Modal para mostrar registros -->
+    <div id="recordsModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center p-4 z-50">
+        <div class="bg-white dark:bg-gray-800 rounded-xl shadow-2xl w-full max-w-4xl p-6">
+            <div class="flex justify-between items-center mb-4">
+                <h2 class="text-2xl font-bold">Registros de Vacaciones</h2>
+                <button onclick="closeModal()" class="text-gray-500 hover:text-gray-900 dark:hover:text-white">&times;</button>
+            </div>
+            <div id="recordsContent" class="overflow-x-auto max-h-96">
+                <!-- La tabla de registros se insertará aquí -->
+                <p id="modalLoading" class="text-center text-lg text-secondary">Cargando datos...</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Script de JavaScript con toda la lógica de la aplicación -->
+    <script>
+        // --- Configuración de URL y Antigüedad (Mismas de Python) ---
+        const GOOGLE_SHEETS_API_URL = "https://script.google.com/macros/s/AKfycbzCd5KSPKLAvWcxlr189Gb2CzNeWAfz5kOWuyYcRvHrxjJEcLISlcjgczNY8EyBG03r/exec";
+
+        // Estructura simple de días disponibles por años de antigüedad
+        const DIAS_POR_ANTIGUEDAD_ANUAL = {
+            0.5: 14, // 6 meses a 5 años
+            5: 21,   // 5 a 10 años
+            10: 28,  // 10 a 20 años
+            20: 35   // Más de 20 años
+        };
+
+        // Feriados (Ejemplo para Argentina 2024/2025)
+        // Usamos objetos Date para facilitar la comparación en JS
+        const FERIADOS_ARGENTINA = [
+            '01-01-2024', '12-02-2024', '13-02-2024',
+            '24-03-2024', '28-03-2024', '29-03-2024',
+            '02-04-2024', '01-05-2024', '25-05-2024',
+            '17-06-2024', '20-06-2024', '09-07-2024',
+            '17-08-2024', '12-10-2024', '20-11-2024',
+            '08-12-2024', '25-12-2024',
+            '01-01-2025', '24-03-2025', '02-04-2025'
+        ].map(dateStr => {
+            const [day, month, year] = dateStr.split('-');
+            return new Date(year, month - 1, day).getTime(); // Convertir a timestamp para fácil comparación
+        });
+
+
+        // --- Funciones de Utilidad de Fecha ---
+
+        function parseDate(dateString) {
+            // Convierte YYYY-MM-DD (de input type="date") a objeto Date
+            if (!dateString) return null;
+            const [year, month, day] = dateString.split('-').map(Number);
+            // El mes en Date es 0-indexado
+            return new Date(year, month - 1, day);
+        }
+
+        function formatDate(dateObj) {
+            // Convierte objeto Date a DD-MM-YYYY (para el backend)
+            if (!dateObj) return '';
+            const day = String(dateObj.getDate()).padStart(2, '0');
+            const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const year = dateObj.getFullYear();
+            return `${day}-${month}-${year}`;
+        }
+
+        function esDiaHabil(dateObj) {
+            const dayOfWeek = dateObj.getDay(); // 0 = Domingo, 6 = Sábado
+            if (dayOfWeek === 0 || dayOfWeek === 6) {
+                return false; // Fin de semana
+            }
+            
+            // Comprobar Feriado (solo se compara la fecha, no la hora)
+            const dateTimestamp = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate()).getTime();
+            return !FERIADOS_ARGENTINA.includes(dateTimestamp);
+        }
+
+        function calcularReincorporacionDiaHabil(fechaFin) {
+            let fechaReincorporacion = new Date(fechaFin);
+            fechaReincorporacion.setDate(fechaReincorporacion.getDate() + 1); // Empezar el día después del fin
+
+            while (!esDiaHabil(fechaReincorporacion)) {
+                fechaReincorporacion.setDate(fechaReincorporacion.getDate() + 1);
+            }
+            return fechaReincorporacion;
+        }
+
+        // --- Lógica de Antigüedad y Días Disponibles (Portado del LCT) ---
+
+        function obtenerAntiguedad(f_ingreso_str) {
+            const f_ingreso = parseDate(f_ingreso_str);
+            if (!f_ingreso) return ["Error de formato", -1];
+
+            const hoy = new Date();
+            
+            // 1. Calcular antigüedad en días
+            const diffTime = hoy - f_ingreso;
+            const antiguedad_dias = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+            
+            if (antiguedad_dias < 0) return ["Fecha inválida", -1];
+
+            // 2. Aplicar Regla Proporcional: Menos de 6 meses (180 días)
+            if (antiguedad_dias < 180) {
+                const dias_disponibles = Math.floor(antiguedad_dias / 20);
+                const antiguedad_desc = `${antiguedad_dias} días trabajados (menos de 6 meses)`;
+                return [antiguedad_desc, dias_disponibles];
+            }
+
+            // 3. Aplicar Reglas Anuales (6 meses o más)
+            let antiguedad_años = hoy.getFullYear() - f_ingreso.getFullYear();
+            // Ajuste por si el cumpleaños laboral aún no ha pasado este año
+            if (hoy.getMonth() < f_ingreso.getMonth() || (hoy.getMonth() === f_ingreso.getMonth() && hoy.getDate() < f_ingreso.getDate())) {
+                antiguedad_años--;
+            }
+
+            let dias_disponibles = 14; // Default para el primer rango
+            
+            // Iterar sobre los puntos de corte de años de forma descendente
+            const cortes = Object.keys(DIAS_POR_ANTIGUEDAD_ANUAL).map(Number).sort((a, b) => b - a);
+
+            for (const años of cortes) {
+                if (antiguedad_años >= años) {
+                    dias_disponibles = DIAS_POR_ANTIGUEDAD_ANUAL[años];
+                    break;
+                }
+            }
+            
+            const antiguedad_desc = `${antiguedad_años} años`;
+            return [antiguedad_desc, dias_disponibles];
+        }
+
+        function calcularDiasYReincorporacion(inicio_str, fin_str) {
+            const fecha_inicio = parseDate(inicio_str);
+            const fecha_fin = parseDate(fin_str);
+
+            if (!fecha_inicio || !fecha_fin) return [0, null];
+
+            // Días corridos (incluye inicio y fin)
+            const diffTime = fecha_fin - fecha_inicio;
+            const dias_totales = Math.floor(diffTime / (1000 * 60 * 60 * 24)) + 1;
+
+            if (dias_totales < 1) return [0, null];
+
+            const fecha_reincorporacion_dt = calcularReincorporacionDiaHabil(fecha_fin);
+            const fecha_reincorporacion_str = formatDate(fecha_reincorporacion_dt);
+            
+            return [dias_totales, fecha_reincorporacion_str];
+        }
+
+        // --- Lógica de Interfaz de Usuario (UX) ---
+
+        const infoLabel = document.getElementById('infoLabel');
+        const resultadoLabel = document.getElementById('resultadoLabel');
+        const fechaIngresoInput = document.getElementById('fechaIngreso');
+        const inicioVacacionesInput = document.getElementById('inicioVacaciones');
+        const finVacacionesInput = document.getElementById('finVacaciones');
+        const dniInput = document.getElementById('dni');
+
+        function updateInfo() {
+            const f_ingreso = fechaIngresoInput.value;
+            const f_inicio = inicioVacacionesInput.value;
+            const f_fin = finVacacionesInput.value;
+            const dni = dniInput.value.trim();
+
+            resultadoLabel.textContent = "";
+
+            // 1. Validación de DNI
+            if (dni && !/^\d*$/.test(dni)) {
+                 setResultado("Advertencia: El DNI debe contener solo dígitos.", "bg-orange-100 text-orange-700 dark:bg-orange-800 dark:text-orange-200");
+                 return;
+            }
+
+            // 2. Calcular Antigüedad y Días Disponibles
+            const [antiguedad_desc, dias_disponibles] = obtenerAntiguedad(f_ingreso);
+            
+            if (dias_disponibles === -1) {
+                infoLabel.textContent = "Ingrese una Fecha de Ingreso válida.";
+                infoLabel.className = infoLabel.className.replace(/text-(gray|secondary|red)/g, 'text-red-600');
+                return;
+            }
+            
+            infoLabel.textContent = `Antigüedad: ${antiguedad_desc}.\nDías Disponibles: ${dias_disponibles} días corridos.`;
+            infoLabel.className = infoLabel.className.replace(/text-(red)/g, 'text-secondary dark:text-gray-300');
+
+            // 3. Calcular Días Solicitados y Reincorporación
+            if (f_inicio && f_fin) {
+                const [dias_solicitados, f_reincorporacion_str] = calcularDiasYReincorporacion(f_inicio, f_fin);
+                
+                if (dias_solicitados > 0) {
+                    if (dias_solicitados > dias_disponibles) {
+                        const mensaje = `ERROR: Solicitas ${dias_solicitados} días (Máx: ${dias_disponibles}).`;
+                        setResultado(mensaje, "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200");
+                    } else {
+                        const mensaje = (
+                            `Días Solicitados: ${dias_solicitados} días corridos.\n` +
+                            `Fecha de Reincorporación (Día Hábil): ${f_reincorporacion_str}`
+                        );
+                        setResultado(mensaje, "bg-green-100 text-green-700 dark:bg-green-800 dark:text-green-200");
+                    }
+                } else {
+                    setResultado("Error: La fecha de fin debe ser posterior o igual a la de inicio.", "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200");
+                }
+            } else {
+                resultadoLabel.className = "p-3 rounded-lg font-bold text-center transition duration-300 min-h-[40px] text-sm";
+                resultadoLabel.textContent = "";
+            }
+        }
+
+        function setResultado(message, classes) {
+            resultadoLabel.className = `p-3 rounded-lg font-bold text-center transition duration-300 whitespace-pre-line text-sm ${classes}`;
+            resultadoLabel.textContent = message;
+        }
+
+        function clearForm() {
+            document.getElementById('vacationForm').reset();
+            infoLabel.textContent = "Antigüedad y Días Disponibles: N/A";
+            resultadoLabel.textContent = "";
+            resultadoLabel.className = "p-3 rounded-lg font-bold text-center transition duration-300 min-h-[40px] text-sm";
+        }
+
+        // --- Lógica de Envío al Backend (Google Sheets) ---
+
+        document.getElementById('vacationForm').addEventListener('submit', async function(e) {
+            e.preventDefault();
+
+            const registerButton = document.getElementById('registerButton');
+            registerButton.disabled = true;
+            registerButton.textContent = "Enviando...";
+            
+            setResultado("Enviando solicitud a Google Sheets...", "bg-orange-100 text-orange-700 dark:bg-orange-800 dark:text-orange-200");
+
+            const nombre = document.getElementById('nombre').value.trim();
+            const dni = document.getElementById('dni').value.trim();
+            const f_ingreso_str = document.getElementById('fechaIngreso').value;
+            const f_inicio_str = document.getElementById('inicioVacaciones').value;
+            const f_fin_str = document.getElementById('finVacaciones').value;
+
+            // Validación de DNI final (debería ser capturada por updateInfo, pero mejor prevenir)
+             if (!/^\d+$/.test(dni)) {
+                setResultado("Error: El DNI debe contener solo dígitos.", "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200");
+                registerButton.disabled = false;
+                registerButton.textContent = "Registrar Solicitud";
+                return;
+            }
+
+
+            const [antiguedad_desc, dias_disponibles] = obtenerAntiguedad(f_ingreso_str);
+            const [dias_solicitados, fecha_reincorporacion_str] = calcularDiasYReincorporacion(f_inicio_str, f_fin_str);
+
+            if (dias_solicitados <= 0) {
+                setResultado("Error: Fechas de Vacaciones no válidas.", "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200");
+                registerButton.disabled = false;
+                registerButton.textContent = "Registrar Solicitud";
+                return;
+            }
+            
+            if (dias_solicitados > dias_disponibles) {
+                setResultado(
+                    `ERROR: Solicitas ${dias_solicitados} días, pero solo tienes ${dias_disponibles} disponibles.`,
+                    "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200"
+                );
+                registerButton.disabled = false;
+                registerButton.textContent = "Registrar Solicitud";
+                return;
+            }
+            
+            // Convertir fechas YYYY-MM-DD a DD-MM-YYYY para el backend de Sheets
+            const f_ingreso_backend = formatDate(parseDate(f_ingreso_str));
+            const f_inicio_backend = formatDate(parseDate(f_inicio_str));
+            const f_fin_backend = formatDate(parseDate(f_fin_str));
+
+            const payload = {
+                'action': 'write',
+                'Nombre': nombre,
+                'DNI': dni,
+                'Fecha_Ingreso': f_ingreso_backend,
+                'Inicio_Vacaciones': f_inicio_backend,
+                'Fin_Vacaciones': f_fin_backend,
+                'Dias_Totales': dias_solicitados,
+                'Fecha_Reincorporacion': fecha_reincorporacion_str,
+                'Antiguedad_Aplicada': antiguedad_desc,
+                'Fecha_Registro': new Date().toLocaleString('es-AR', { dateStyle: 'short', timeStyle: 'medium' })
+            };
+
+            const params = new URLSearchParams(payload); // Crea el objeto URLSearchParams
+
+            try {
+                // CORRECCIÓN CLAVE: Cambiar GET por POST y enviar los datos en el body.
+                const response = await fetch(GOOGLE_SHEETS_API_URL, {
+                    method: 'POST', // Usar POST para la acción de escritura
+                    body: params,   // Enviar los parámetros en el cuerpo de la solicitud
+                    mode: 'cors',
+                    timeout: 10000 
+                });
+
+                const text = await response.text();
+
+                if (response.ok && text.includes("success")) {
+                    const mensaje_exito = (
+                        `¡Registro exitoso para ${nombre}!\n` +
+                        `Antigüedad Aplicada: ${antiguedad_desc}\n` +
+                        `Días Solicitados: ${dias_solicitados}\n` +
+                        `Reincorporación (Día Hábil): ${fecha_reincorporacion_str}`
+                    );
+                    setResultado(mensaje_exito, "bg-green-100 text-green-700 dark:bg-green-800 dark:text-green-200");
+                    clearForm();
+                } else {
+                    setResultado(`Error en el script de Sheets. Detalle: ${text.substring(0, 50)}...`, "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200");
+                }
+
+            } catch (error) {
+                setResultado(`Error de conexión: ${error}. ¿Está la URL del API correcta?`, "bg-red-100 text-red-700 dark:bg-red-800 dark:text-red-200");
+            } finally {
+                registerButton.disabled = false;
+                registerButton.textContent = "Registrar Solicitud";
+            }
+        });
+
+
+        // --- Lógica para Ver Registros (Modal) ---
+
+        const recordsModal = document.getElementById('recordsModal');
+        const recordsContent = document.getElementById('recordsContent');
+        const modalLoading = document.getElementById('modalLoading');
+
+        function openModal() {
+            recordsModal.style.display = 'flex';
+        }
+
+        function closeModal() {
+            recordsModal.style.display = 'none';
+        }
+
+        async function showRecords() {
+            openModal();
+            modalLoading.style.display = 'block';
+            recordsContent.innerHTML = '';
+
+            try {
+                // La acción de lectura (read) usa GET, lo cual es correcto.
+                const response = await fetch(GOOGLE_SHEETS_API_URL + "?action=read", { method: 'GET', mode: 'cors', timeout: 15000 });
+                if (!response.ok) throw new Error('Network response was not ok');
+
+                const data = await response.json();
+                
+                modalLoading.style.display = 'none';
+
+                if (!data || !data.data || data.data.length < 2) {
+                    recordsContent.innerHTML = '<p class="text-center text-orange-500">No se encontraron registros de vacaciones.</p>';
+                    return;
+                }
+
+                const records = data.data;
+                const headers = records[0];
+                const rows = records.slice(1);
+
+                let tableHTML = `
+                    <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-700 rounded-lg overflow-hidden">
+                        <thead class="bg-gray-50 dark:bg-gray-700">
+                            <tr>
+                                ${headers.map(header => `<th class="px-6 py-3 text-left text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wider">${header.replace(/_/g, ' ')}</th>`).join('')}
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
+                            ${rows.map(row => `
+                                <tr>
+                                    ${row.map(cell => `<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900 dark:text-gray-100">${cell}</td>`).join('')}
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                `;
+                recordsContent.innerHTML = tableHTML;
+
+            } catch (error) {
+                modalLoading.style.display = 'none';
+                recordsContent.innerHTML = `<p class="text-center text-red-500">Error al cargar datos: ${error.message}. Asegúrate de que el API de Google Sheets esté publicado correctamente.</p>`;
+            }
+        }
+    </script>
+</body>
+</html>
